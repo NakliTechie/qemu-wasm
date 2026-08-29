@@ -224,9 +224,9 @@ def dump_struct(r, is_cpustate=False, is_banked=False):
     if is_cpustate:
         if is_banked:
             if "_GL" in r:
-                s += f"        .fieldoffset = offsetof(CPUARMState, {(r.split("_GL")[0]+"_gl").lower()}[{el}]),\n"
+                s += f"        .fieldoffset = offsetof(CPUARMState, {(r.split('_GL')[0]+'_gl').lower()}[{el}]),\n"
             elif "_EL" in r:
-                s += f"        .fieldoffset = offsetof(CPUARMState, {(r.split("_EL")[0]+"_el").lower()}[{el}]),\n"
+                s += f"        .fieldoffset = offsetof(CPUARMState, {(r.split('_EL')[0]+'_el').lower()}[{el}]),\n"
             else:
                 raise ValueError("banked register isn't GL or EL")
         else:
