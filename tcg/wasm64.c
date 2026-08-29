@@ -27,7 +27,7 @@
 #include "wasm64.h"
 
 /* TBs executed more than this value will be compiled to wasm */
-#define INSTANTIATE_NUM 1500
+#define INSTANTIATE_NUM 0
 
 #define EM_JS_PRE(ret, name, args, body...) EM_JS(ret, name, args, body)
 
@@ -676,11 +676,20 @@ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env)
             taddr = regs[r1];
             oi = regs[r2];
             tci_qemu_st(env, taddr, regs[r0], oi, tb_ptr);
+            break;
+        case INDEX_op_discard:
+            /* discard marks a temp dead; no-op for the interpreter */
+            tci_args_r(insn, &r0);
+            break;
+        case INDEX_op_set_label:
+            /* branch-target marker; no-op at execution time */
+            break;
         case INDEX_op_mb:
             /* Ensure ordering for all kinds */
             smp_mb();
             break;
         default:
+            fprintf(stderr, "wasm64 TCI: unhandled opc %d (0x%x)\n", opc, opc);
             g_assert_not_reached();
         }
     }
@@ -836,12 +845,19 @@ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
             res = tcg_qemu_tb_exec_tci(env);
         } else if (!can_add_instance()) {
             /*
-             * Too many instances has been created, try removing older
-             * instances and keep running this TB on TCI
+             * Too many instances: free older ones, then JIT this TB anyway.
+             * The TCI interpreter is an incomplete fallback (missing e.g.
+             * qemu_st2), so never route a TB to it — always instantiate.
              */
             remove_old_instances();
             check_gc_completion();
-            res = tcg_qemu_tb_exec_tci(env);
+            struct WasmTBHeader *header = (struct WasmTBHeader *)ctx.tb_ptr;
+            tb_func = (wasm_tb_func)instantiate_wasm(header->wasm_ptr,
+                                                     header->wasm_size,
+                                                     header->import_ptr,
+                                                     header->import_size);
+            add_instance(tb_func, ctx.tb_ptr);
+            res = call_wasm_tb(tb_func, &ctx);
         } else {
             /*
              * Instantiate and run the Wasm module
