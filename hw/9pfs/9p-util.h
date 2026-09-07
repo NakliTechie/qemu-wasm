@@ -15,7 +15,19 @@
 
 #include "qemu/error-report.h"
 
-#ifdef O_PATH
+/*
+ * Emscripten's libc defines O_PATH, but openat() ignores it and hands back an
+ * ordinary file descriptor. The code guarded by O_PATH_9P_UTIL assumes real
+ * Linux O_PATH semantics: because fchmod() refuses an O_PATH descriptor there,
+ * fchmodat_nofollow() re-opens it through /proc/self/fd/<n> and chmod()s that.
+ * Emscripten has no /proc, so that chmod() fails with EPERM and every create on
+ * a virtfs mount is rolled back by local_open2()'s error path.
+ *
+ * Treat O_PATH as unsupported on emscripten. The existing non-O_PATH fallbacks
+ * fchmod() the descriptor directly, which works because the descriptor is a
+ * normal one to begin with.
+ */
+#if defined(O_PATH) && !defined(EMSCRIPTEN)
 #define O_PATH_9P_UTIL O_PATH
 #else
 #define O_PATH_9P_UTIL 0
