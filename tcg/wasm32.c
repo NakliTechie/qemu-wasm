@@ -38,21 +38,27 @@ int print_insn_tci(bfd_vma addr, disassemble_info *info)
     return 0; //nop
 }
 
+/*
+ * Pointers cross into these EM_JS blocks as signed i32 and are read back with
+ * DataView; both go negative once an address passes 2 GiB, which a heap over
+ * 2 GiB (TOTAL_MEMORY=3000MB) reaches as soon as guest RAM is above ~1 GiB.
+ * Coerce with >>> 0 and read with getUint32 so every address stays unsigned.
+ */
 EM_JS(int, instantiate_wasm, (), {
         const memory_v = new DataView(HEAP8.buffer);
 
-        const tb_ptr = memory_v.getInt32(Module.__wasm32_tb.tb_ptr_ptr, true);
-        const export_vec_size = memory_v.getInt32(tb_ptr + 4, true);
+        const tb_ptr = memory_v.getUint32(Module.__wasm32_tb.tb_ptr_ptr, true);
+        const export_vec_size = memory_v.getUint32(tb_ptr + 4, true);
         const export_vec_begin = tb_ptr + 4 + 4;
 
-        const counter_vec_size = memory_v.getInt32(export_vec_begin + export_vec_size, true);
+        const counter_vec_size = memory_v.getUint32(export_vec_begin + export_vec_size, true);
         const counter_vec_begin = export_vec_begin + export_vec_size + 4;
         
-        const tmp_body_size = memory_v.getInt32(counter_vec_begin + counter_vec_size, true);
+        const tmp_body_size = memory_v.getUint32(counter_vec_begin + counter_vec_size, true);
         const tmp_body_begin = counter_vec_begin + counter_vec_size + 4;
-        const wasm_size = memory_v.getInt32(tmp_body_begin + tmp_body_size, true);
+        const wasm_size = memory_v.getUint32(tmp_body_begin + tmp_body_size, true);
         const wasm_begin = tmp_body_begin + tmp_body_size + 4;
-        const import_vec_size = memory_v.getInt32(wasm_begin + wasm_size, true);
+        const import_vec_size = memory_v.getUint32(wasm_begin + wasm_size, true);
         const import_vec_begin = wasm_begin + wasm_size + 4;
 
         // Create a full copy of the bytes instead of a subarray view to fix Firefox compatibility
@@ -61,7 +67,7 @@ EM_JS(int, instantiate_wasm, (), {
         
         var helper = {};
         for (var i = 0; i < import_vec_size / 4; i++) {
-            helper[i] = wasmTable.get(memory_v.getInt32(import_vec_begin + i * 4, true));
+            helper[i] = wasmTable.get(memory_v.getUint32(import_vec_begin + i * 4, true));
         }
         const mod = new WebAssembly.Module(wasmBytes);
         const inst = new WebAssembly.Instance(mod, {
@@ -87,9 +93,9 @@ int cur_core_num_max = 0;
 
 EM_JS(void, remove_module_js, (), {
         const memory_v = new DataView(HEAP8.buffer);
-        const remove_n = memory_v.getInt32(Module.__wasm32_tb.to_remove_instance_idx_ptr, true);
+        const remove_n = memory_v.getUint32(Module.__wasm32_tb.to_remove_instance_idx_ptr, true);
         for (var i = 0; i < remove_n * 4; i += 4) {
-            removeFunction(memory_v.getInt32(Module.__wasm32_tb.to_remove_instance_ptr + i, true));
+            removeFunction(memory_v.getUint32(Module.__wasm32_tb.to_remove_instance_ptr + i, true));
         }
         memory_v.setInt32(Module.__wasm32_tb.to_remove_instance_idx_ptr, 0, true);
     });
@@ -232,15 +238,15 @@ int get_core_nums()
 
 EM_JS(void, init_wasm32_js, (int tb_ptr_ptr, int cur_core_num, int to_remove_instance_ptr, int to_remove_instance_idx_ptr, int instance_garbage_collected_ptr), {
         Module.__wasm32_tb = {
-            tb_ptr_ptr: tb_ptr_ptr,
+            tb_ptr_ptr: tb_ptr_ptr >>> 0,
             cur_core_num: cur_core_num,
-            to_remove_instance_ptr: to_remove_instance_ptr,
-            to_remove_instance_idx_ptr: to_remove_instance_idx_ptr,
-            instance_garbage_collected_ptr: instance_garbage_collected_ptr,
+            to_remove_instance_ptr: to_remove_instance_ptr >>> 0,
+            to_remove_instance_idx_ptr: to_remove_instance_idx_ptr >>> 0,
+            instance_garbage_collected_ptr: instance_garbage_collected_ptr >>> 0,
             inst_gc_registry: new FinalizationRegistry((i) => {
                     if (i == "instance") {
                         const memory_v = new DataView(HEAP8.buffer);
-                        let v = memory_v.getInt32(Module.__wasm32_tb.instance_garbage_collected_ptr, true);
+                        let v = memory_v.getUint32(Module.__wasm32_tb.instance_garbage_collected_ptr, true);
                         memory_v.setInt32(Module.__wasm32_tb.instance_garbage_collected_ptr, v + 1, true);
                     }
             })
